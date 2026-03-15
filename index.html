@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multi-Date Multi-Place Weather Forecast</title>
+
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>🌤️ Multi-Date Multi-Place Weather Planner</h1>
+
+<div id="inputSection" class="input-section">
+
+<!-- Dates -->
+<div class="input-group">
+
+<label>📅 Select Travel Dates:</label>
+
+<div id="datesContainer">
+<input type="date" class="date-input">
+</div>
+
+<button onclick="addDate()">+ Add Another Date</button>
+
+</div>
+
+
+<!-- Places -->
+<div class="input-group">
+
+<label>📍 Enter Places:</label>
+
+<div id="placesContainer">
+<input type="text" class="place-input" placeholder="Enter place name">
+</div>
+
+<button onclick="addPlace()">+ Add Another Place</button>
+
+</div>
+
+<button id="getForecastBtn">🔍 Get Weather Forecast</button>
+
+</div>
+
+
+<div id="resultsSection" class="results-section hidden">
+
+<button id="backBtn" class="back-button">← Back</button>
+
+<div id="forecastResults" class="forecast-grid"></div>
+
+</div>
+
+</div>
+
+<script src="script.js"></script>
+
+</body>
+</html>
