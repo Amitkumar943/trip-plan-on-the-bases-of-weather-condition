@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f8fc">
+    <meta
+      name="description"
+      content="Plan travel dates around a selected city and its local attractions."
+    >
+    <title>Weatherbound — City-first weather planner</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/sql-wasm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Weatherbound home">
+          <span class="brand-mark" aria-hidden="true">☁</span>
+          <span>weatherbound</span>
+        </a>
+        <span class="topbar-note">
+          <span class="status-dot" aria-hidden="true"></span>
+          Plan weather around your city
+        </span>
+      </header>
+
+      <main>
+        <section class="intro" aria-labelledby="pageTitle">
+          <p class="eyebrow">CITY-FIRST TRIP PLANNER</p>
+          <h1 id="pageTitle">One city. All your plans.</h1>
+          <p class="intro-copy">
+            Choose a city and your travel dates. Local attractions will be
+            discovered automatically; adding your own places is always optional.
+          </p>
+        </section>
+
+        <section class="city-workspace" aria-label="City selection and details">
+          <div class="panel city-search-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">START HERE</p>
+                <h2>Choose a city</h2>
+              </div>
+              <span class="step-badge">01</span>
+            </div>
+            <label for="citySearch" class="input-label">City or town</label>
+            <form id="citySearchForm" class="search-row" role="search">
+              <input
+                id="citySearch"
+                type="search"
+                maxlength="120"
+                minlength="2"
+                placeholder="Search for a city or town"
+                autocomplete="off"
+                aria-describedby="citySearchHelp"
+                aria-controls="cityResults"
+                aria-expanded="false"
+              >
+              <button id="citySearchBtn" class="primary-button" type="submit" disabled>
+                Search cities
+              </button>
+            </form>
+            <p class="field-help" id="citySearchHelp">
+              Type at least two characters. Suggestions use live Open-Meteo geocoding.
+            </p>
+            <div id="citySearchStatus" class="status-box" role="status" aria-live="polite">
+              No city selected. No location lookup has been made.
+            </div>
+            <div id="cityResults" class="city-results" aria-live="polite">
+              Enter a city name to search. No sample cities are shown.
+            </div>
+          </div>
+
+          <section class="panel city-details-panel" aria-labelledby="cityDetailsTitle">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">SELECTED LOCATION</p>
+                <h2 id="cityDetailsTitle">City details</h2>
+              </div>
+              <span class="location-icon" aria-hidden="true">⌖</span>
+            </div>
+            <p class="details-note">
+              Administrative levels come from geocoding and a selected-city
+              reverse lookup. Level names vary by country; missing data is
+              labeled “Not available”.
+            </p>
+            <dl class="details-grid">
+              <div><dt>City</dt><dd id="detailCity">—</dd></div>
+              <div><dt>Country</dt><dd id="detailCountry">—</dd></div>
+              <div><dt>State / region</dt><dd id="detailState">—</dd></div>
+              <div><dt>District / admin level 2</dt><dd id="detailDistrict">—</dd></div>
+              <div><dt>Sub-district / taluk</dt><dd id="detailSubdistrict">—</dd></div>
+              <div><dt>Coordinates</dt><dd id="detailCoordinates">—</dd></div>
+            </dl>
+            <button id="retryAdminBtn" class="secondary-button retry-admin" type="button" hidden>
+              Retry administrative lookup
+            </button>
+            <button id="addCityToPlanBtn" class="secondary-button add-city-to-plan" type="button" disabled>
+              Add selected city to trip
+            </button>
+          </section>
+        </section>
+
+        <section class="panel dates-panel" aria-labelledby="datesTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">YOUR TRIP</p>
+              <h2 id="datesTitle">When are you going?</h2>
+            </div>
+            <span class="step-badge">02</span>
+          </div>
+          <p class="field-help date-help">
+            Add one or more unique dates. Forecasts cover up to 16 days including today;
+            older dates use historical data from 1940 onward when available. Recent
+            historical data may be delayed, and unavailable dates are identified clearly.
+          </p>
+          <form id="datesForm" novalidate>
+            <div id="datesContainer" class="date-list">
+              <div class="date-row">
+                <label class="sr-only" for="date-1">Travel date 1</label>
+                <input id="date-1" class="date-input" type="date" required>
+                <button class="remove-date" type="button" aria-label="Remove travel date 1" disabled>
+                  <span aria-hidden="true">×</span>
+                </button>
+              </div>
+            </div>
+            <div class="dates-actions">
+              <button id="addDateBtn" class="secondary-button" type="button">
+                <span aria-hidden="true">+</span> Add another date
+              </button>
+              <button class="primary-button" type="submit">Review dates <span aria-hidden="true">→</span></button>
+            </div>
+            <p id="dateMessage" class="form-message" role="status" aria-live="polite">
+              Add at least one travel date.
+            </p>
+          </form>
+        </section>
+
+        <section class="panel plan-editor-panel" aria-labelledby="planEditorTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">YOUR TRAVEL PLAN</p>
+              <h2 id="planEditorTitle">Build a multi-city trip</h2>
+            </div>
+            <span class="step-badge">03</span>
+          </div>
+          <p class="field-help plan-help">
+            Add each city you want in this trip. Travel dates apply to all its selected locations.
+            Save records the weather snapshot retrieved so far; it does not replace later live forecasts.
+          </p>
+          <div id="tripPlanCities" class="trip-plan-cities" aria-live="polite">
+            <p class="plan-empty-note">No cities added to this trip yet. Select a city above and add it here.</p>
+          </div>
+          <form id="savePlanForm" class="save-plan-form">
+            <label for="planName" class="input-label">Plan name</label>
+            <div class="search-row">
+              <input
+                id="planName"
+                type="text"
+                minlength="1"
+                maxlength="120"
+                placeholder="e.g. Winter break"
+                required
+                aria-describedby="planStatus"
+              >
+              <button id="savePlanBtn" class="primary-button" type="submit" disabled>Save plan</button>
+              <button id="saveAsNewPlanBtn" class="secondary-button" type="button" disabled>Save as new</button>
+            </div>
+          </form>
+          <p id="planStatus" class="form-message" role="status" aria-live="polite">
+            Initializing browser database…
+          </p>
+          <button id="retryDatabaseBtn" class="secondary-button retry-database" type="button" hidden>
+            Retry database initialization
+          </button>
+        </section>
+
+        <section class="panel saved-plans-panel" aria-labelledby="savedPlansTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">ON THIS DEVICE</p>
+              <h2 id="savedPlansTitle">Saved travel plans</h2>
+            </div>
+            <span class="panel-icon places-icon" aria-hidden="true">▤</span>
+          </div>
+          <div id="savedPlansStatus" class="status-box" role="status" aria-live="polite">
+            Saved plans are stored in this browser.
+          </div>
+          <div id="savedPlansList" class="saved-plans-list"></div>
+        </section>
+
+        <section class="panel dashboard-panel city-weather-panel" aria-labelledby="cityWeatherTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">CITY WEATHER</p>
+              <h2 id="cityWeatherTitle">Weather by place and date</h2>
+            </div>
+            <span class="panel-icon weather-icon" aria-hidden="true">℃</span>
+          </div>
+          <p class="weather-disclaimer">
+            Real forecasts use Open-Meteo and each location’s coordinates and local timezone.
+            Forecast dates are limited to the available horizon; older dates use the Historical
+            Weather API. Missing measurements are shown as “Not available”.
+          </p>
+          <div id="weatherStatus" class="status-box" role="status" aria-live="polite" aria-busy="false">
+            Select a city and travel dates to load weather.
+          </div>
+          <div id="weatherDashboard" class="weather-dashboard"></div>
+          <div class="weather-actions">
+            <button id="loadMoreWeatherBtn" class="secondary-button" type="button" hidden>
+              Load weather for more places
+            </button>
+            <button id="retryWeatherBtn" class="secondary-button" type="button" hidden>
+              Retry weather requests
+            </button>
+          </div>
+        </section>
+
+        <section class="panel dashboard-panel charts-panel" aria-labelledby="chartsTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">WEATHER COMPARISON</p>
+              <h2 id="chartsTitle">Weather charts</h2>
+            </div>
+            <span class="panel-icon charts-icon" aria-hidden="true">⌁</span>
+          </div>
+          <div class="chart-toolbar">
+            <label for="chartSource">Chart data</label>
+            <select id="chartSource" aria-describedby="chartSourceHelp">
+              <option value="live">Current live weather</option>
+            </select>
+          </div>
+          <p id="chartSourceHelp" class="field-help">
+            Live charts use retrieved weather for selected trip cities and the active city’s loaded places.
+            Saved plans use their stored snapshots and retrieval times.
+          </p>
+          <div id="chartStatus" class="status-box" role="status" aria-live="polite">
+            Select travel dates and load weather to see charts.
+          </div>
+          <div id="weatherCharts" class="weather-charts"></div>
+        </section>
+
+        <section class="panel places-panel" aria-labelledby="famousPlacesTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">AUTOMATIC OPENSTREETMAP DISCOVERY</p>
+              <h2 id="famousPlacesTitle">Famous places near your city</h2>
+            </div>
+            <span class="panel-icon places-icon" aria-hidden="true">✦</span>
+          </div>
+          <p class="places-disclaimer">
+            Search radius: <span data-place-search-radius>8</span> km from the selected city centre.
+            Results depend on available OpenStreetMap data and may omit notable
+            places or include nearby areas. This is not a complete list.
+          </p>
+          <div id="placesStatus" class="status-box" role="status" aria-live="polite">
+            Select a city to discover nearby places.
+          </div>
+          <div id="placesContainer" class="place-categories"></div>
+          <div class="places-actions">
+            <button id="loadMorePlacesBtn" class="secondary-button" type="button" hidden>
+              Load more places
+            </button>
+            <button id="retryPlacesBtn" class="secondary-button retry-places" type="button" hidden>
+              Retry place discovery
+            </button>
+          </div>
+        </section>
+
+        <section class="panel custom-panel" aria-labelledby="customTitle">
+          <div class="custom-heading">
+            <div>
+              <div class="title-with-badge">
+                <h2 id="customTitle">Add a custom location</h2>
+                <span class="optional-badge">Optional</span>
+              </div>
+              <p class="field-help">Optional—automatic discovery works without adding anything here.</p>
+            </div>
+            <span class="panel-icon custom-icon" aria-hidden="true">＋</span>
+          </div>
+          <form id="customPlaceSearchForm" class="search-row custom-search-row">
+            <label class="sr-only" for="customLocation">Search for a custom place</label>
+            <input
+              id="customLocation"
+              type="search"
+              minlength="3"
+              maxlength="100"
+              placeholder="Search by the place name within this city"
+              autocomplete="off"
+              aria-describedby="customPlaceHelp"
+              disabled
+            >
+            <button id="addCustomLocationBtn" class="secondary-button" type="submit" disabled>
+              Search places
+            </button>
+          </form>
+          <p id="customPlaceHelp" class="custom-disabled-note">
+            Choose a city to enable a name search against OpenStreetMap. Searches run only when submitted.
+          </p>
+          <p id="customPlaceStatus" class="form-message" role="status" aria-live="polite">
+            Custom locations are optional. Select a city to search.
+          </p>
+          <div id="customPlaceResults" class="custom-place-results" aria-live="polite"></div>
+          <div id="customPlacesSection" class="custom-places-section" hidden>
+            <h3>Your added custom locations</h3>
+            <div id="customPlacesList" class="custom-places-list"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="page-footer">
+        <span>Weatherbound</span>
+        <span>Plan well. Pack smart.</span>
+      </footer>
+      <p class="data-attribution">
+        City search: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
+        and <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a>.
+        Weather: Open-Meteo Forecast and Historical Weather APIs.
+        Administrative lookup and place discovery use <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>.
+      </p>
+    </div>
+  </body>
+</html>
