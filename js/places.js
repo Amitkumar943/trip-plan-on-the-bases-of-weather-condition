@@ -1,12 +1,11 @@
 import {
+  getOverpassSearchRadiusKm,
   getOverpassRegion,
   OVERPASS_ENDPOINTS_BY_REGION,
   OVERPASS_FALLBACK_ENDPOINTS,
   PLACE_SEARCH_RADIUS_KM,
 } from "./config.js";
 
-const SEARCH_RADIUS_METERS = PLACE_SEARCH_RADIUS_KM * 1000;
-const SEARCH_RADIUS_KM = PLACE_SEARCH_RADIUS_KM;
 const EARTH_RADIUS_KM = 6371;
 const DISCOVERY_CACHE_TTL = 6 * 60 * 60 * 1000;
 const CUSTOM_SEARCH_CACHE_TTL = 15 * 60 * 1000;
@@ -51,8 +50,8 @@ function formatUpperBound(value) {
   return (Math.ceil(value * 100000) / 100000).toFixed(5);
 }
 
-function getSearchBoundingBoxes(city) {
-  const angularRadius = SEARCH_RADIUS_KM / EARTH_RADIUS_KM;
+function getSearchBoundingBoxes(city, radiusKm = PLACE_SEARCH_RADIUS_KM) {
+  const angularRadius = radiusKm / EARTH_RADIUS_KM;
   const latitudeRadians = (city.latitude * Math.PI) / 180;
   const latitudeDelta = (angularRadius * 180) / Math.PI;
   const latitudeBounds = [
@@ -83,24 +82,43 @@ function getSearchBoundingBoxes(city) {
   return [`${south},${formatLowerBound(west)},${north},${formatUpperBound(east)}`];
 }
 
-function buildDiscoveryQuery(city) {
+function buildDiscoveryQuery(city, radiusKm = getOverpassSearchRadiusKm(city)) {
   const tagFilters = [
-    '["tourism"~"^(attraction|viewpoint|museum|artwork|zoo|aquarium|theme_park|gallery|picnic_site|camp_site|caravan_site)$"]',
-    '["historic"~"^(monument|castle|fort|fortress|fortification|monastery|battlefield|tomb|memorial|archaeological_site|ruins|city_gate|manor|wayside_shrine|wayside_cross|heritage|church)$"]',
+    '["tourism"~"^(attraction|viewpoint|museum|artwork|zoo|aquarium|theme_park|gallery)$"]',
+    '["historic"~"^(monument|castle|fort|fortress|fortification|monastery|battlefield|tomb|memorial|archaeological_site|ruins|city_gate|manor|wayside_shrine|wayside_cross|heritage|church|building)$"]',
     '["leisure"~"^(park|garden|nature_reserve|water_park)$"]',
-    '["amenity"~"^(place_of_worship|museum|arts_centre|theatre)$"]',
+    '["amenity"~"^(museum|arts_centre|theatre)$"]',
+    '["amenity"="place_of_worship"]["wikidata"]',
     '["man_made"~"^(monument|obelisk|lighthouse)$"]',
     '["natural"~"^(water|waterfall|peak|cave_entrance|spring|hot_spring|beach|volcano|cliff|geyser|glacier)$"]',
     '["waterway"="waterfall"]',
-    '["water"~"^(lake|reservoir|lagoon|pond|oxbow)$"]',
-    '["building"~"^(church|cathedral|mosque|temple|synagogue|chapel|shrine|monastery|convent|gurdwara)$"]',
+    '["water"~"^(lake|reservoir|lagoon|oxbow)$"]',
   ];
-  const selectors = getSearchBoundingBoxes(city).flatMap((bbox) => tagFilters.map(
+  const selectors = getSearchBoundingBoxes(city, radiusKm).flatMap((bbox) => tagFilters.map(
     (tagFilter) => `  nwr(${bbox})["name"]${tagFilter};`,
   ));
-  return `[out:json][timeout:30][maxsize:134217728];
+  return `[out:json][timeout:20][maxsize:134217728];
 (
 ${selectors.join("\n")}
+);
+out center;`;
+}
+
+function buildBoundaryDiscoveryQuery(areaId) {
+  const tagFilters = [
+    '["tourism"~"^(attraction|viewpoint|museum|artwork|zoo|aquarium|theme_park|gallery)$"]',
+    '["historic"~"^(monument|castle|fort|fortress|fortification|monastery|battlefield|tomb|memorial|archaeological_site|ruins|city_gate|manor|wayside_shrine|wayside_cross|heritage|church|building)$"]',
+    '["leisure"~"^(park|garden|nature_reserve|water_park)$"]',
+    '["amenity"~"^(museum|arts_centre|theatre)$"]',
+    '["amenity"="place_of_worship"]["wikidata"]',
+    '["man_made"~"^(monument|obelisk|lighthouse)$"]',
+    '["natural"~"^(water|waterfall|peak|cave_entrance|spring|hot_spring|beach|volcano|cliff|geyser|glacier)$"]',
+    '["waterway"="waterfall"]',
+    '["water"~"^(lake|reservoir|lagoon|oxbow)$"]',
+  ];
+  return `[out:json][timeout:20][maxsize:134217728];
+(
+${tagFilters.map((tagFilter) => `  nwr(area:${areaId})["name"]${tagFilter};`).join("\n")}
 );
 out center;`;
 }
@@ -110,7 +128,7 @@ function buildCustomSearchQuery(city, query) {
   const selectors = getSearchBoundingBoxes(city).map((bbox) => (
     `nwr(${bbox})["name"~${JSON.stringify(namePattern)},i];`
   ));
-  return `[out:json][timeout:25][maxsize:134217728];
+  return `[out:json][timeout:20][maxsize:134217728];
 (
 ${selectors.join("\n")}
 );
@@ -120,35 +138,49 @@ out center;`;
 function readCoordinates(element) {
   const latitude = Number.isFinite(element.lat) ? element.lat : element.center?.lat;
   const longitude = Number.isFinite(element.lon) ? element.lon : element.center?.lon;
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+  if (
+    !Number.isFinite(latitude)
+    || !Number.isFinite(longitude)
+    || latitude < -90
+    || latitude > 90
+    || longitude < -180
+    || longitude > 180
+  ) {
     return null;
   }
   return { latitude, longitude };
 }
 
 function getCategory(tags) {
-  if (
-    tags.amenity === "place_of_worship"
-    || ["church", "cathedral", "mosque", "temple", "synagogue", "chapel", "shrine", "monastery", "convent", "gurdwara"].includes(tags.building)
-    || ["church", "wayside_shrine"].includes(tags.historic)
-  ) {
-    return "Temples and religious places";
+  if (tags["heritage:operator"] === "whc" || tags.unesco === "yes") {
+    return "UNESCO World Heritage Sites";
   }
-  if (
-    ["museum", "gallery"].includes(tags.tourism)
-    || tags.amenity === "museum"
-  ) {
-    return "Museums";
+  if (["museum", "gallery"].includes(tags.tourism) || tags.amenity === "museum") {
+    return "Museums and galleries";
   }
   if (["park", "garden", "nature_reserve"].includes(tags.leisure)) {
-    return "Parks and gardens";
+    return "Gardens and public parks";
+  }
+  if (["water", "waterfall", "beach"].includes(tags.natural)
+    || tags.waterway === "waterfall"
+    || ["lake", "reservoir", "lagoon", "oxbow"].includes(tags.water)) {
+    return "Waterfalls, lakes and beaches";
+  }
+  if (["peak", "cave_entrance", "spring", "hot_spring", "volcano", "cliff", "geyser", "glacier"].includes(tags.natural)
+    || tags.leisure === "nature_reserve") {
+    return "National parks and natural attractions";
+  }
+  if (tags.amenity === "place_of_worship" || ["church", "wayside_shrine"].includes(tags.historic)) {
+    return "Religious and cultural landmarks";
   }
   if (
-    ["water", "waterfall", "peak", "cave_entrance", "spring", "hot_spring", "beach", "volcano", "cliff", "geyser", "glacier"].includes(tags.natural)
-    || tags.waterway === "waterfall"
-    || ["lake", "reservoir", "lagoon", "pond", "oxbow"].includes(tags.water)
+    tags.historic
+    && ["castle", "fort", "fortress", "fortification"].includes(tags.historic)
   ) {
-    return "Natural attractions";
+    return "Forts and castles";
+  }
+  if (tags.historic === "building") {
+    return "Famous buildings and architecture";
   }
   if (
     tags.historic
@@ -169,33 +201,32 @@ function getCategory(tags) {
       "battlefield",
       "tomb",
       "heritage",
-      "church",
     ].includes(tags.historic)
   ) {
     return "Historical monuments and forts";
   }
   if (
+    tags.man_made === "lighthouse"
+  ) {
+    return "Famous buildings and architecture";
+  }
+  if (
     tags.man_made === "monument"
     || tags.man_made === "obelisk"
-    || tags.man_made === "lighthouse"
     || tags.tourism === "artwork"
   ) {
-    return "Popular public landmarks";
+    return "Other notable landmarks";
   }
   if (
     ["arts_centre", "theatre"].includes(tags.amenity)
     || ["stadium", "water_park"].includes(tags.leisure)
-    || tags.tourism === "picnic_site"
   ) {
-    return "Other notable attractions";
+    return "Other notable landmarks";
   }
-  if (tags.tourism) {
-    return "Tourist attractions";
+  if (["zoo", "aquarium", "theme_park", "attraction", "viewpoint"].includes(tags.tourism)) {
+    return "Famous tourist attractions";
   }
-  if (tags.historic) {
-    return "Historical monuments and forts";
-  }
-  return "Other named place";
+  return "Additional nearby places";
 }
 
 function buildAddress(tags) {
@@ -240,9 +271,24 @@ function normalizeElement(element, city) {
   }
 
   const osmUrl = `https://www.openstreetmap.org/${encodeURIComponent(element.type)}/${element.id}`;
+  const wikidataId = typeof tags.wikidata === "string" && /^Q\d+$/.test(tags.wikidata)
+    ? tags.wikidata
+    : "";
+  const wikipediaTag = typeof tags.wikipedia === "string" ? tags.wikipedia.trim() : "";
+  const wikipediaParts = wikipediaTag.match(/^([a-z-]+):(.+)$/i);
+  const wikipediaUrl = wikipediaParts
+    ? `https://${wikipediaParts[1]}.wikipedia.org/wiki/${encodeURIComponent(wikipediaParts[2].replace(/ /g, "_"))}`
+    : "";
   return {
     osmType: element.type,
     osmId: element.id,
+    source: "OpenStreetMap",
+    sourceId: `${element.type}/${element.id}`,
+    sourceIds: { osm: `${element.type}/${element.id}` },
+    osmTags: tags,
+    wikidataId,
+    wikidataUrl: wikidataId ? `https://www.wikidata.org/wiki/${wikidataId}` : "",
+    wikipediaUrl,
     name,
     category: getCategory(tags),
     address: buildAddress(tags),
@@ -250,32 +296,38 @@ function normalizeElement(element, city) {
     longitude: coordinates.longitude,
     distanceKm: calculateDistanceKm(city, coordinates),
     osmUrl,
+    classificationEvidence: [`OpenStreetMap tags: ${Object.entries(tags)
+      .filter(([key]) => ["tourism", "historic", "leisure", "amenity", "natural", "waterway", "water", "man_made"].includes(key))
+      .map(([key, value]) => `${key}=${value}`)
+      .join(", ")}`],
   };
 }
 
-function normalizeElements(elements, city, { includeOther = false } = {}) {
+function normalizeElements(elements, city, {
+  includeOther = false,
+  radiusKm = PLACE_SEARCH_RADIUS_KM,
+  scope = "city_vicinity",
+} = {}) {
   const places = [];
   const seenIds = new Set();
-  const seenCoordinates = new Set();
 
   elements.forEach((element) => {
     const place = normalizeElement(element, city);
     if (
       !place
-      || place.distanceKm > SEARCH_RADIUS_KM
+      || (scope !== "city_boundary" && place.distanceKm > radiusKm)
       || (!includeOther && place.category === "Other named place")
     ) {
       return;
     }
 
     const idKey = `${place.osmType}/${place.osmId}`;
-    const coordinateKey = `${place.latitude.toFixed(5)},${place.longitude.toFixed(5)}`;
-    if (seenIds.has(idKey) || seenCoordinates.has(coordinateKey)) {
+    if (seenIds.has(idKey)) {
       return;
     }
 
     seenIds.add(idKey);
-    seenCoordinates.add(coordinateKey);
+    place.scope = scope;
     places.push(place);
   });
 
@@ -299,7 +351,7 @@ async function requestOverpassAt(endpoint, query, signal) {
   const timeoutId = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, 35000);
+  }, 20000);
 
   try {
     lastRequestAt = Date.now();
@@ -401,15 +453,63 @@ async function fetchPlaces(cache, cacheKey, ttl, query, city, signal, options) {
 
 export async function discoverNotablePlaces(city, { signal } = {}) {
   const cityKey = getCityKey(city);
-  return fetchPlaces(
-    discoveryCache,
-    cityKey,
-    DISCOVERY_CACHE_TTL,
-    buildDiscoveryQuery(city),
-    city,
-    signal,
-    { includeOther: false },
-  );
+  const radiusKm = getOverpassSearchRadiusKm(city);
+  const cacheKey = `${cityKey}|${radiusKm}`;
+  const cachedPlaces = readCache(discoveryCache, cacheKey, DISCOVERY_CACHE_TTL);
+  if (cachedPlaces) {
+    return cachedPlaces;
+  }
+
+  let boundaryWarning = "";
+  let elements = [];
+  let scope = "city_vicinity";
+  const boundaryAreaId = Number.isSafeInteger(city.osmBoundaryAreaId)
+    ? city.osmBoundaryAreaId
+    : null;
+  const hasMatchedBoundary = boundaryAreaId !== null
+    && city.osmBoundaryName
+    && city.osmBoundaryName.trim().toLocaleLowerCase() === city.name.trim().toLocaleLowerCase();
+  if (hasMatchedBoundary) {
+    try {
+      elements = await queueOverpassRequest(
+        buildBoundaryDiscoveryQuery(boundaryAreaId),
+        city,
+        signal,
+      );
+      scope = "city_boundary";
+      if (elements.length === 0) {
+        scope = "city_vicinity";
+      }
+    } catch (error) {
+      if (signal?.aborted || error.name === "AbortError") {
+        throw error;
+      }
+      boundaryWarning = error.message;
+    }
+  }
+
+  if (!hasMatchedBoundary || boundaryWarning || elements.length === 0) {
+    elements = await queueOverpassRequest(
+      buildDiscoveryQuery(city, radiusKm),
+      city,
+      signal,
+    );
+    scope = "city_vicinity";
+  }
+
+  const places = normalizeElements(elements, city, {
+    includeOther: false,
+    radiusKm,
+    scope,
+  });
+  places.searchArea = {
+    scope,
+    radiusKm: scope === "city_vicinity" ? radiusKm : null,
+    boundaryName: scope === "city_boundary" ? city.osmBoundaryName : "",
+    boundaryWarning,
+  };
+  writeCache(discoveryCache, cacheKey, places, DISCOVERY_CACHE_TTL);
+  return places;
 }
 
 export async function searchCustomPlaces(query, city, { signal } = {}) {
@@ -439,6 +539,9 @@ export function areSamePlace(first, second) {
     && first.osmId
     && first.osmType === second.osmType
     && first.osmId === second.osmId;
+  const sameWikidataId = first.wikidataId
+    && second.wikidataId
+    && first.wikidataId === second.wikidataId;
   const sameCoordinates = Number.isFinite(first.latitude)
     && Number.isFinite(first.longitude)
     && Number.isFinite(second.latitude)
@@ -446,12 +549,15 @@ export function areSamePlace(first, second) {
     && first.latitude.toFixed(5) === second.latitude.toFixed(5)
     && first.longitude.toFixed(5) === second.longitude.toFixed(5);
 
-  return Boolean(sameOsmId || sameCoordinates);
+  return Boolean(sameOsmId || sameWikidataId || sameCoordinates);
 }
 
 export function getPlaceKey(place) {
   if (place.osmType && Number.isInteger(place.osmId)) {
     return `${place.osmType}/${place.osmId}`;
+  }
+  if (place.wikidataId) {
+    return `wikidata/${place.wikidataId}`;
   }
   return `${place.latitude.toFixed(5)},${place.longitude.toFixed(5)}`;
 }

@@ -1,4 +1,33 @@
 export const PLACE_SEARCH_RADIUS_KM = 8;
+export const MAX_PLACE_SEARCH_RADIUS_KM = 20;
+export const MAX_WIKIDATA_SEARCH_RADIUS_KM = 15;
+export const MAX_OVERPASS_SEARCH_RADIUS_KM = 12;
+export const WIKIPEDIA_SEARCH_RADIUS_KM = 10;
+
+export function getFallbackPlaceSearchRadiusKm(city) {
+  const population = Number.isFinite(city?.population) ? city.population : 0;
+  if (population >= 5_000_000) {
+    return Math.min(20, MAX_PLACE_SEARCH_RADIUS_KM);
+  }
+  if (population >= 1_000_000) {
+    return Math.min(15, MAX_PLACE_SEARCH_RADIUS_KM);
+  }
+  if (population >= 250_000) {
+    return Math.min(12, MAX_PLACE_SEARCH_RADIUS_KM);
+  }
+  if (population >= 50_000) {
+    return Math.min(10, MAX_PLACE_SEARCH_RADIUS_KM);
+  }
+  return Math.min(PLACE_SEARCH_RADIUS_KM, MAX_PLACE_SEARCH_RADIUS_KM);
+}
+
+export function getOverpassSearchRadiusKm(city) {
+  return Math.min(getFallbackPlaceSearchRadiusKm(city), MAX_OVERPASS_SEARCH_RADIUS_KM);
+}
+
+export function getWikidataSearchRadiusKm(city) {
+  return Math.min(getFallbackPlaceSearchRadiusKm(city), MAX_WIKIDATA_SEARCH_RADIUS_KM);
+}
 
 export const OVERPASS_ENDPOINTS_BY_REGION = {
   europe: {

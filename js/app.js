@@ -8,10 +8,10 @@ import {
 } from "./geocoding.js";
 import {
   areSamePlace,
-  discoverNotablePlaces,
   getPlaceKey,
   searchCustomPlaces,
 } from "./places.js";
+import { discoverCityPlaces as discoverPlacesNearCity } from "./place-discovery.js";
 import { fetchWeatherForLocations } from "./weather.js";
 import {
   buildSavedSnapshotChartLocations,
@@ -40,6 +40,7 @@ const cityResults = document.querySelector("#cityResults");
 const retryAdminButton = document.querySelector("#retryAdminBtn");
 const placesStatus = document.querySelector("#placesStatus");
 const placesContainer = document.querySelector("#placesContainer");
+const placeSortSelect = document.querySelector("#placeSortSelect");
 const loadMorePlacesButton = document.querySelector("#loadMorePlacesBtn");
 const retryPlacesButton = document.querySelector("#retryPlacesBtn");
 const customPlaceSearchForm = document.querySelector("#customPlaceSearchForm");
@@ -113,6 +114,7 @@ let placeRequestId = 0;
 let activePlaceController = null;
 let visiblePlaceCount = 12;
 let activePlaceCategoryFilter = "";
+let placeSearchArea = null;
 let customSearchRequestId = 0;
 let activeCustomSearchController = null;
 let isSearchingCustomPlaces = false;
@@ -120,23 +122,13 @@ let customSearchCandidates = [];
 let selectedCustomPlaces = new Map();
 const customPlacesByCity = new Map();
 const datesSubmitButton = datesForm.querySelector('button[type="submit"]');
-const PLACE_CATEGORIES = [
-  "Tourist attractions",
-  "Historical monuments and forts",
-  "Parks and gardens",
-  "Natural attractions",
-  "Temples and religious places",
-  "Museums",
-  "Popular public landmarks",
-  "Other notable attractions",
-  "Other named place",
+const PLACE_RELEVANCE_GROUPS = [
+  { label: "Major attractions", key: "Major attraction" },
+  { label: "Notable places", key: "Notable place" },
+  { label: "Additional nearby places", key: "Other nearby place" },
 ];
 const PLACES_PER_PAGE = 12;
 let mapController;
-
-document.querySelectorAll("[data-place-search-radius]").forEach((element) => {
-  element.textContent = String(PLACE_SEARCH_RADIUS_KM);
-});
 
 function createDateRow(index) {
   const row = document.createElement("div");
@@ -875,6 +867,28 @@ function appendPlaceMetadata(card, label, value) {
   card.append(line);
 }
 
+function appendPlaceLink(card, label, url) {
+  if (typeof url !== "string" || !url) {
+    return;
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return;
+  }
+  if (parsedUrl.protocol !== "https:") {
+    return;
+  }
+  const link = document.createElement("a");
+  link.className = "place-card-link";
+  link.href = parsedUrl.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = label;
+  card.append(link);
+}
+
 function createPlaceCard(place, { kind = "place", mapLinked = true } = {}) {
   const card = document.createElement("article");
   const heading = document.createElement("div");
@@ -903,15 +917,80 @@ function createPlaceCard(place, { kind = "place", mapLinked = true } = {}) {
   if (Number.isFinite(place.distanceKm)) {
     appendPlaceMetadata(card, "Distance from city centre", `${place.distanceKm.toFixed(1)} km`);
   }
+  if (kind !== "custom") {
+    appendPlaceMetadata(card, "Relevance", `${place.relevanceLabel} · ${place.confidenceLabel} · ${place.relevanceScore}/100`);
+    appendPlaceMetadata(
+      card,
+      "Search area",
+      place.scope === "city_boundary"
+        ? `Within ${placeSearchArea?.boundaryName || "the matched city administrative boundary"}`
+        : "City vicinity; administrative boundary was not confirmed",
+    );
+    appendPlaceMetadata(
+      card,
+      "Sources",
+      Array.isArray(place.sources) && place.sources.length
+        ? place.sources.join(", ")
+        : place.source,
+    );
+    appendPlaceMetadata(
+      card,
+      "Source identifiers",
+      Object.entries(place.sourceIds || {})
+        .map(([source, id]) => `${source}: ${id}`)
+        .join(" · "),
+    );
+    if (place.osmType && place.osmId !== undefined && place.osmId !== null) {
+      const tags = Object.entries(place.osmTags || {})
+        .filter(([key]) => [
+          "tourism",
+          "historic",
+          "leisure",
+          "amenity",
+          "natural",
+          "waterway",
+          "water",
+          "man_made",
+          "wikidata",
+          "wikipedia",
+        ].includes(key))
+        .map(([key, value]) => `${key}=${value}`);
+      appendPlaceMetadata(
+        card,
+        "OpenStreetMap object",
+        `${place.osmType}/${place.osmId}${tags.length ? ` · ${tags.join(", ")}` : ""}`,
+      );
+    }
+    if (place.classificationEvidence?.length) {
+      appendPlaceMetadata(
+        card,
+        "Classification evidence",
+        place.classificationEvidence.join("; "),
+      );
+    }
+    if (typeof place.description === "string" && place.description.trim()) {
+      const description = document.createElement("p");
+      description.className = "place-card-description";
+      description.textContent = place.description;
+      card.append(description);
+    }
+  }
 
+  if (kind !== "custom" && place.wikipediaUrl) {
+    appendPlaceLink(card, "Wikipedia article", place.wikipediaUrl);
+  }
+  if (kind !== "custom" && place.wikidataUrl) {
+    appendPlaceLink(card, "Wikidata item", place.wikidataUrl);
+  }
   if (place.osmUrl) {
-    const link = document.createElement("a");
-    link.className = "place-card-link";
-    link.href = place.osmUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "View on OpenStreetMap";
-    card.append(link);
+    appendPlaceLink(card, "View on OpenStreetMap", place.osmUrl);
+  }
+  if (
+    place.sources?.includes("OpenStreetMap")
+    || place.source === "OpenStreetMap"
+  ) {
+    appendPlaceMetadata(card, "Data attribution", "© OpenStreetMap contributors");
+    appendPlaceLink(card, "OpenStreetMap copyright and attribution", "https://www.openstreetmap.org/copyright");
   }
 
   if (mapLinked) {
@@ -1067,21 +1146,26 @@ function renderWeatherDashboard() {
 
 function renderDiscoveredPlaces() {
   placesContainer.replaceChildren();
-  const filteredPlaces = activePlaceCategoryFilter
+  const filteredPlaces = (activePlaceCategoryFilter
     ? discoveredPlaces.filter((place) => place.category === activePlaceCategoryFilter)
-    : discoveredPlaces;
+    : discoveredPlaces).slice();
+  if (placeSortSelect.value === "distance") {
+    filteredPlaces.sort((first, second) => (
+      first.distanceKm - second.distanceKm
+      || second.relevanceScore - first.relevanceScore
+      || first.name.localeCompare(second.name)
+    ));
+  } else {
+    filteredPlaces.sort((first, second) => (
+      second.relevanceScore - first.relevanceScore
+      || first.distanceKm - second.distanceKm
+      || first.name.localeCompare(second.name)
+    ));
+  }
   const visiblePlaces = filteredPlaces.slice(0, visiblePlaceCount);
-  const groups = new Map();
-  visiblePlaces.forEach((place) => {
-    if (!groups.has(place.category)) {
-      groups.set(place.category, []);
-    }
-    groups.get(place.category).push(place);
-  });
-
-  PLACE_CATEGORIES.forEach((categoryName) => {
-    const places = groups.get(categoryName);
-    if (!places?.length) {
+  PLACE_RELEVANCE_GROUPS.forEach((group) => {
+    const places = visiblePlaces.filter((place) => place.relevanceLabel === group.key);
+    if (places.length === 0) {
       return;
     }
 
@@ -1093,7 +1177,7 @@ function renderDiscoveredPlaces() {
 
     section.className = "place-category";
     heading.className = "place-category-heading";
-    title.textContent = categoryName;
+    title.textContent = group.label;
     count.className = "place-category-count";
     count.textContent = `${places.length} shown`;
     cards.className = "place-card-grid";
@@ -1113,44 +1197,71 @@ async function discoverCityPlaces(city) {
   const controller = new AbortController();
   activePlaceController = controller;
   discoveredPlaces = [];
+  placeSearchArea = null;
   visiblePlaceCount = PLACES_PER_PAGE;
   placesContainer.replaceChildren();
   retryPlacesButton.hidden = true;
   loadMorePlacesButton.hidden = true;
   setPlacesStatus(
-    `Searching OpenStreetMap within ${PLACE_SEARCH_RADIUS_KM} km of ${city.name}…`,
+    `Searching Wikidata, Wikipedia and OpenStreetMap near ${city.name} using its selected coordinates…`,
     "loading",
   );
 
   try {
-    const places = await discoverNotablePlaces(city, { signal: controller.signal });
+    const result = await discoverPlacesNearCity(city, { signal: controller.signal });
     if (requestId !== placeRequestId) {
       return [];
     }
 
-    discoveredPlaces = places;
-    discoveredPlacesByCity.set(getCitySelectionKey(city), places);
+    discoveredPlaces = result.places;
+    placeSearchArea = result.searchArea;
+    discoveredPlacesByCity.set(getCitySelectionKey(city), result.places);
     renderDiscoveredPlaces();
-    if (places.length === 0) {
+    const availableSources = Object.entries(result.sourceStatuses)
+      .filter(([, source]) => source.status === "available")
+      .map(([name, source]) => `${name === "Wikipedia" ? "Wikipedia geosearch" : name} (${source.count})`);
+    const failedSources = Object.entries(result.sourceStatuses)
+      .filter(([, source]) => source.status === "unavailable")
+      .map(([, source]) => source.error);
+    const sourceRadii = result.searchArea.sourceRadii;
+    const openStreetMapArea = sourceRadii.openstreetmap === null
+      ? "the matched boundary"
+      : `up to ${sourceRadii.openstreetmap} km`;
+    const radiusSummary = [
+      `Wikidata up to ${sourceRadii.wikidata} km`,
+      `OpenStreetMap ${openStreetMapArea}`,
+      `Wikipedia up to ${sourceRadii.wikipedia} km`,
+    ].join(", ");
+    const boundaryDescription = result.searchArea.scope === "city_boundary"
+      ? `OpenStreetMap used the matched ${result.searchArea.boundaryName} administrative boundary; Wikidata searched up to ${sourceRadii.wikidata} km and Wikipedia up to ${sourceRadii.wikipedia} km`
+      : `using source-specific population-scaled radii (${radiusSummary})`;
+    const sourceDescription = `Sources: ${availableSources.join(", ") || "none available"}.`;
+    const boundaryWarning = result.searchArea.boundaryWarning
+      ? " Boundary lookup was unavailable; radius fallback was used."
+      : "";
+    if (result.places.length === 0) {
+      const failures = failedSources.length
+        ? ` Some sources failed: ${failedSources.join(" ")}`
+        : "";
       setPlacesStatus(
-        `No notable places found near ${city.name} in the supported categories within ${PLACE_SEARCH_RADIUS_KM} km. This reflects OpenStreetMap coverage and does not mean the area has no attractions.`,
-        "empty",
+        `No qualifying place records were returned near ${city.name} ${boundaryDescription}. Coverage varies by source; this does not mean the area has no attractions. ${sourceDescription}${failures}${boundaryWarning}`,
+        failedSources.length ? "error" : "empty",
       );
     } else {
       setPlacesStatus(
-        `Found ${places.length} named places in the supported categories within ${PLACE_SEARCH_RADIUS_KM} km of ${city.name}. Results depend on OpenStreetMap coverage.`,
-        "success",
+        `Found ${result.places.length} source-backed places near ${city.name} ${boundaryDescription}. Evidence rank is not a popularity rating. ${sourceDescription}${failedSources.length ? ` Some sources failed: ${failedSources.join(" ")}` : ""}${boundaryWarning}`,
+        failedSources.length || boundaryWarning ? "warning" : "success",
       );
     }
     renderCustomPlaceResults();
     loadDiscoveredPlaceWeather(city);
-    return places;
+    return result.places;
   } catch (error) {
     if (requestId !== placeRequestId || error.name === "AbortError") {
       return [];
     }
 
-    setPlacesStatus(`Place discovery failed: ${error.message}`, "error");
+    setPlacesStatus(`All configured place sources failed: ${error.message}`, "error");
     retryPlacesButton.hidden = false;
     return [];
   } finally {
@@ -1932,6 +2043,11 @@ retryAdminButton.addEventListener("click", () => {
 
 loadMorePlacesButton.addEventListener("click", () => {
   visiblePlaceCount += PLACES_PER_PAGE;
+  renderDiscoveredPlaces();
+});
+
+placeSortSelect.addEventListener("change", () => {
+  visiblePlaceCount = PLACES_PER_PAGE;
   renderDiscoveredPlaces();
 });
 

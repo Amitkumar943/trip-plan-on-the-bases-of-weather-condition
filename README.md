@@ -127,23 +127,46 @@ follow the [Nominatim usage policy](https://operations.osmfoundation.org/policie
 
 ## Place discovery
 
-- Selecting a city triggers an OpenStreetMap Overpass query using the actual
-  latitude and longitude returned by Open-Meteo Geocoding. The search works
-  for cities worldwide; it does not contain city-specific coordinates or place
-  lists.
-- Discovery covers named tourist attractions, historic sites and forts, parks
-  and gardens, museums and galleries, religious places, natural features such
-  as lakes and waterfalls, and selected public landmarks. Query tags are
-  limited to visitor-relevant OSM features rather than ordinary buildings.
-- The query uses a calculated bounding box to find candidates efficiently,
-  then filters each returned point by its great-circle distance from the
-  selected city centre. Only points within the configured
-  `PLACE_SEARCH_RADIUS_KM` in `js/config.js` are displayed (8 km by default).
-  This is not the city's administrative boundary; nearby areas may be
-  included.
-- Results are grouped by category, sorted by distance, and shown in pages.
-  Place names, coordinates, available OSM address tags, and distance are taken
-  from the returned map data. No sample places are generated.
+- Selecting a city uses its actual Open-Meteo Geocoding coordinates. Discovery
+  combines three live sources: [Wikidata Query Service](https://query.wikidata.org/),
+  the [Wikipedia MediaWiki API](https://www.mediawiki.org/wiki/API:Geosearch),
+  and supplementary [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API)
+  data. No city names, coordinates, place lists, or production sample records
+  are hard-coded.
+- Wikidata candidates require geographic coordinates and visitor-relevant
+  classifications (or an explicit UNESCO World Heritage designation). Results
+  are pre-ranked by source classification, then capped at 80 SPARQL rows before
+  local deduplication and evidence ranking; this cap can omit records in dense
+  cities. Unlabeled Wikidata entities are excluded rather than shown as Q IDs.
+  Wikipedia geosearch adds article extracts and a batched category lookup for
+  its nearest 50 candidates; a nearby Wikipedia page alone is not treated as
+  an attraction. Overpass is restricted to named, visitor-oriented tags;
+  generic buildings and unclassified places of worship are excluded.
+- When a trusted OSM administrative area ID is present on a selected city, the
+  Overpass query is scoped to that area. The current Open-Meteo geocoder does
+  not return boundary IDs, so it normally uses a population-scaled radial
+  fallback rather than issuing expensive global boundary lookups. The
+  configurable `PLACE_SEARCH_RADIUS_KM` base is 8 km; fallback radii are 10 km
+  above 50,000 residents, 12 km above 250,000, 15 km above 1 million, and 20 km
+  above 5 million. To control public-service load, Overpass search is capped at
+  12 km, Wikidata at 15 km, and Wikipedia geosearch at its 10 km API maximum.
+  Boundary availability and source coverage vary, so results are not exhaustive.
+- Places are assigned evidence-based categories, source IDs, classifications,
+  coordinates, available descriptions and links, a relevance score, confidence
+  level, and an explicit city-boundary/vicinity label. “Major attraction” is
+  reserved for a Wikidata UNESCO designation or a Wikidata tourist-attraction
+  classification corroborated by Wikipedia and OSM evidence. Scores are not
+  popularity ratings. Records merge by Wikidata ID, OSM element ID, or exact
+  normalized name within 200 m; similar names alone are not merged.
+- Results default to relevance order and can be sorted by distance. The map's
+  category filter also filters the place list; results are paginated. Cards
+  show source attribution, available source IDs, OSM tags/links, coordinates,
+  address, distance, descriptions, confidence, and classification evidence.
+- Source requests have timeouts, limited retries with backoff, cancellation,
+  six-hour in-memory caching and per-service request spacing. If a source fails,
+  successful sources still contribute results and the failure is reported.
+  If all sources fail, the application reports the errors and offers retry;
+  it never inserts fabricated fallback places.
 - The optional custom-location feature searches OpenStreetMap by name only
   when the user submits a query. It does not use autocomplete. Matching OSM
   records can be added to or removed from the current city plan.
@@ -166,6 +189,19 @@ follow the [Nominatim usage policy](https://operations.osmfoundation.org/policie
   UI reports failures from each configured instance and offers a manual retry;
   users should avoid repeated retries. Results reflect available OpenStreetMap
   data and are not a complete list of famous places.
+- Live verification snapshot (2026-12-19): a browser discovery of London
+  returned 77 source-backed Wikidata records, including Tower of London and
+  Kew Gardens; the first page rendered 12 cards. Wikipedia geosearch returned
+  no additional qualifying records in that run, and all configured Overpass
+  instances failed (regional timeout, Private.coffee HTML error response, and
+  VK Maps timeout). The app reported partial failures rather than substituting
+  sample data. A current-query Wikidata-only check also returned 31 Bengaluru
+  records (Cubbon Park was absent), 2 Ballari records (including Bellary
+  Fort), 5 Mysuru records (Mysore Palace was absent), 67 Paris records
+  (including the Eiffel Tower but not the Louvre), and 74 Rome records (the
+  Colosseum was absent). The London query returned both Tower of London and
+  London Eye. These source-only checks do not verify the full multi-source
+  pipeline for every requested city or establish complete global coverage.
 - Requests validate the HTTP status, JSON content type, response structure,
   and Overpass `remark` field. HTML error pages and incomplete/error responses
   are shown as errors, not treated as empty results.
@@ -174,7 +210,11 @@ follow the [Nominatim usage policy](https://operations.osmfoundation.org/policie
   backend for websites and apps.
 - Place data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
   and is subject to the [OpenStreetMap ODbL](https://www.openstreetmap.org/copyright)
-  and the respective Overpass instance usage terms.
+  and the respective Overpass instance usage terms. Wikidata structured data is
+  available under [CC0](https://www.wikidata.org/wiki/Wikidata:Copyright), and
+  Wikipedia text is available under
+  [CC BY-SA](https://en.wikipedia.org/wiki/Wikipedia:Copyrights). Follow each
+  service's usage guidance; this browser-only app has no proxy or API key.
 
 ## Run locally
 
@@ -191,5 +231,70 @@ ES modules; opening `index.html` directly as a file may block module loading.
 Run the focused weather, chart, and map tests with Node.js 20 or newer:
 
 ```powershell
-node --experimental-default-type=module --test .\tests\weather-tests.js .\tests\charts-tests.js .\tests\map-tests.js
+node --experimental-default-type=module --test .\tests\place-discovery-tests.js .\tests\weather-tests.js .\tests\charts-tests.js .\tests\map-tests.js
 ```
+
+## Deploy publicly with GitHub Pages
+
+This is a static, browser-only application and does not require user
+registration, a server, API keys, or a paid service. The included
+`.github/workflows/deploy-pages.yml` workflow checks JavaScript syntax, runs the
+automated tests, stages only the runtime site files (excluding tests,
+documentation, and the unused legacy `script.js`), and deploys them to GitHub
+Pages when changes are pushed to `main` (or when manually run from the Actions
+tab).
+
+For this repository, the expected public HTTPS URL is:
+
+`https://amitkumar943.github.io/trip-plan-on-the-bases-of-weather-condition/`
+
+Project assets and ES module imports use paths relative to their current files.
+The SQL.js schema is loaded relative to `js/database.js`, so it resolves under
+the repository subpath without a hard-coded root path or custom base-path
+setting. SQL.js, Chart.js, and Leaflet are loaded from jsDelivr; their WASM and
+other required files must remain available there.
+
+### One-time GitHub setting
+
+In the repository, open **Settings → Pages → Build and deployment**, then set
+**Source** to **GitHub Actions**. The workflow deploys the site; it does not
+change repository settings or push code on your behalf.
+
+### Deploy commands
+
+Review the changed files, then commit and push the deployment workflow and any
+application changes you want published:
+
+```powershell
+git status --short
+git diff
+git add .github/workflows/deploy-pages.yml README.md index.html style.css database/schema.sql js tests
+git diff --cached --check
+git commit -m "Prepare Weatherbound for GitHub Pages"
+git push origin main
+```
+
+The workflow can also be started in **Actions → Deploy Weatherbound to GitHub
+Pages → Run workflow** after the workflow has been pushed. Wait for the
+workflow's deploy job to succeed, then open the HTTPS URL above.
+
+### Hosting and API considerations
+
+- IndexedDB works on the GitHub Pages HTTPS origin. Saved plans remain local to
+  each visitor's browser profile and are not shared with the repository owner
+  or synced across devices.
+- All API requests are made directly by each visitor's browser. Open-Meteo is
+  keyless; Nominatim is only used for an explicit reverse lookup after city
+  selection; place discovery uses Wikidata, Wikipedia, and public Overpass
+  instances; map tiles use OpenStreetMap's public tile service.
+- These public services are not guaranteed to be available, and some impose
+  request limits or usage policies. Overpass, Nominatim, and OpenStreetMap
+  tiles can throttle or reject traffic. The app already spaces/caches
+  requests where implemented, but a popular public deployment must continue to
+  respect each provider's terms and may need a permitted provider or proxy.
+- Browser privacy extensions, network restrictions, CDN outages, and source
+  CORS policies can prevent individual services from loading. The app reports
+  source failures where supported; external API availability is not controlled
+  by GitHub Pages.
+- No application API keys or secrets are required. Never add private tokens to
+  this public repository.

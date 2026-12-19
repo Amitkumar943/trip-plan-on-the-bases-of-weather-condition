@@ -298,18 +298,28 @@
         <section class="panel places-panel" aria-labelledby="famousPlacesTitle">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">AUTOMATIC OPENSTREETMAP DISCOVERY</p>
-              <h2 id="famousPlacesTitle">Famous places near your city</h2>
+              <p class="eyebrow">MULTI-SOURCE PLACE DISCOVERY</p>
+              <h2 id="famousPlacesTitle">Notable places near your city</h2>
             </div>
             <span class="panel-icon places-icon" aria-hidden="true">✦</span>
           </div>
           <p class="places-disclaimer">
-            Search radius: <span data-place-search-radius>8</span> km from the selected city centre.
-            Results depend on available OpenStreetMap data and may omit notable
-            places or include nearby areas. This is not a complete list.
+            Results combine Wikidata classifications, Wikipedia article metadata and
+            supplementary OpenStreetMap features. A verified city boundary is preferred;
+            otherwise the search uses a population-scaled radius. Sources vary in coverage,
+            and these results are not a complete list or a guarantee of fame.
           </p>
+          <div class="place-sort-row">
+            <label for="placeSortSelect">Sort places
+              <select id="placeSortSelect">
+                <option value="relevance">Relevance</option>
+                <option value="distance">Distance from city centre</option>
+              </select>
+            </label>
+            <p class="field-help">The map category filter also filters these results.</p>
+          </div>
           <div id="placesStatus" class="status-box" role="status" aria-live="polite">
-            Select a city to discover nearby places.
+            Select a city to search Wikidata, Wikipedia and OpenStreetMap.
           </div>
           <div id="placesContainer" class="place-categories"></div>
           <div class="places-actions">

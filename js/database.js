@@ -172,7 +172,8 @@ export async function initializeDatabase() {
       : new SQL.Database();
     sqliteDatabase.run("PRAGMA foreign_keys = ON");
     sqliteDatabase.run(schema);
-    if (!persistedBytes) {
+    const migrated = ensurePlaceMetadataColumns();
+    if (!persistedBytes || migrated) {
       await persistCurrentDatabase();
     }
     return true;
@@ -207,6 +208,50 @@ function runStatement(sql, parameters = []) {
   sqliteDatabase.run(sql, parameters);
 }
 
+function ensurePlaceMetadataColumns() {
+  const existingColumns = new Set(
+    queryRows("PRAGMA table_info(plan_locations)").map((column) => column.name),
+  );
+  const columns = [
+    ["population", "INTEGER"],
+    ["source", "TEXT NOT NULL DEFAULT ''"],
+    ["sources_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ["source_id", "TEXT NOT NULL DEFAULT ''"],
+    ["source_ids_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ["description", "TEXT NOT NULL DEFAULT ''"],
+    ["wikipedia_url", "TEXT NOT NULL DEFAULT ''"],
+    ["wikidata_id", "TEXT NOT NULL DEFAULT ''"],
+    ["osm_url", "TEXT NOT NULL DEFAULT ''"],
+    ["osm_tags_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ["classification_evidence_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ["relevance_score", "INTEGER"],
+    ["relevance_label", "TEXT NOT NULL DEFAULT ''"],
+    ["confidence", "TEXT NOT NULL DEFAULT ''"],
+    ["scope", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  let changed = false;
+  columns.forEach(([name, definition]) => {
+    if (!existingColumns.has(name)) {
+      sqliteDatabase.run(`ALTER TABLE plan_locations ADD COLUMN ${name} ${definition}`);
+      changed = true;
+    }
+  });
+  sqliteDatabase.run("PRAGMA user_version = 2");
+  return changed;
+}
+
+function serializeMetadata(value, fallback) {
+  return JSON.stringify(value === undefined || value === null ? fallback : value);
+}
+
+function parseMetadata(value, fallback, fieldName) {
+  try {
+    return JSON.parse(value || JSON.stringify(fallback));
+  } catch {
+    throw new Error(`Saved place metadata is invalid (${fieldName}).`);
+  }
+}
+
 function cityKey(city) {
   return String(city.id ?? `${city.latitude.toFixed(5)},${city.longitude.toFixed(5)}`);
 }
@@ -227,8 +272,8 @@ function insertCity(planId, cityEntry, order) {
   runStatement(
     `INSERT INTO plan_cities
       (plan_id, city_key, geocoding_id, name, country, country_code, state, district,
-       subdistrict, latitude, longitude, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       subdistrict, population, latitude, longitude, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       planId,
       key,
@@ -239,6 +284,7 @@ function insertCity(planId, cityEntry, order) {
       city.state || city.admin1 || "",
       city.district || city.admin2 || "",
       city.subdistrict || "",
+      Number.isFinite(city.population) ? Math.round(city.population) : null,
       city.latitude,
       city.longitude,
       order,
@@ -252,8 +298,10 @@ function insertPlanLocation(planId, cityKeyValue, location, type, order) {
   runStatement(
     `INSERT INTO plan_locations
       (plan_id, city_key, location_key, location_type, name, category, address,
-       osm_type, osm_id, latitude, longitude, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       osm_type, osm_id, source, sources_json, source_id, source_ids_json, description,
+       wikipedia_url, wikidata_id, osm_url, osm_tags_json, classification_evidence_json,
+       relevance_score, relevance_label, confidence, scope, latitude, longitude, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       planId,
       cityKeyValue,
@@ -264,6 +312,20 @@ function insertPlanLocation(planId, cityKeyValue, location, type, order) {
       location.address || "",
       location.osmType || "",
       location.osmId === undefined || location.osmId === null ? "" : String(location.osmId),
+      location.source || "",
+      serializeMetadata(location.sources, []),
+      location.sourceId || "",
+      serializeMetadata(location.sourceIds, {}),
+      location.description || "",
+      location.wikipediaUrl || "",
+      location.wikidataId || "",
+      location.osmUrl || "",
+      serializeMetadata(location.osmTags, {}),
+      serializeMetadata(location.classificationEvidence, []),
+      Number.isFinite(location.relevanceScore) ? location.relevanceScore : null,
+      location.relevanceLabel || "",
+      location.confidence || "",
+      location.scope || "",
       location.latitude,
       location.longitude,
       order,
@@ -453,6 +515,7 @@ export async function getTravelPlan(id) {
       state: city.state,
       district: city.district,
       subdistrict: city.subdistrict,
+      population: Number.isFinite(city.population) ? Number(city.population) : null,
       latitude: Number(city.latitude),
       longitude: Number(city.longitude),
       locations: locations
@@ -465,6 +528,30 @@ export async function getTravelPlan(id) {
           address: location.address,
           osmType: location.osm_type,
           osmId: /^\d+$/.test(location.osm_id) ? Number(location.osm_id) : location.osm_id,
+          source: location.source,
+          sources: parseMetadata(location.sources_json, [], "sources"),
+          sourceId: location.source_id,
+          sourceIds: parseMetadata(location.source_ids_json, {}, "source identifiers"),
+          description: location.description,
+          wikipediaUrl: location.wikipedia_url,
+          wikidataId: location.wikidata_id,
+          wikidataUrl: location.wikidata_id
+            ? `https://www.wikidata.org/wiki/${location.wikidata_id}`
+            : "",
+          osmUrl: location.osm_url,
+          osmTags: parseMetadata(location.osm_tags_json, {}, "OpenStreetMap tags"),
+          classificationEvidence: parseMetadata(
+            location.classification_evidence_json,
+            [],
+            "classification evidence",
+          ),
+          relevanceScore: location.relevance_score === null
+            ? null
+            : Number(location.relevance_score),
+          relevanceLabel: location.relevance_label,
+          confidence: location.confidence,
+          confidenceLabel: location.confidence ? `${location.confidence} confidence` : "",
+          scope: location.scope,
           latitude: Number(location.latitude),
           longitude: Number(location.longitude),
           weather: weatherSnapshots

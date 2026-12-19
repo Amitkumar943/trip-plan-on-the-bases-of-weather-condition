@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS plan_cities (
   state TEXT NOT NULL DEFAULT '',
   district TEXT NOT NULL DEFAULT '',
   subdistrict TEXT NOT NULL DEFAULT '',
+  population INTEGER,
   latitude REAL NOT NULL CHECK (latitude BETWEEN -90 AND 90),
   longitude REAL NOT NULL CHECK (longitude BETWEEN -180 AND 180),
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -47,6 +48,20 @@ CREATE TABLE IF NOT EXISTS plan_locations (
   address TEXT NOT NULL DEFAULT '',
   osm_type TEXT NOT NULL DEFAULT '',
   osm_id TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  sources_json TEXT NOT NULL DEFAULT '[]',
+  source_id TEXT NOT NULL DEFAULT '',
+  source_ids_json TEXT NOT NULL DEFAULT '{}',
+  description TEXT NOT NULL DEFAULT '',
+  wikipedia_url TEXT NOT NULL DEFAULT '',
+  wikidata_id TEXT NOT NULL DEFAULT '',
+  osm_url TEXT NOT NULL DEFAULT '',
+  osm_tags_json TEXT NOT NULL DEFAULT '{}',
+  classification_evidence_json TEXT NOT NULL DEFAULT '[]',
+  relevance_score INTEGER,
+  relevance_label TEXT NOT NULL DEFAULT '',
+  confidence TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '',
   latitude REAL NOT NULL CHECK (latitude BETWEEN -90 AND 90),
   longitude REAL NOT NULL CHECK (longitude BETWEEN -180 AND 180),
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -93,4 +108,4 @@ CREATE INDEX IF NOT EXISTS idx_plan_locations_plan_city_order
 CREATE INDEX IF NOT EXISTS idx_weather_snapshots_plan_date
   ON weather_snapshots(plan_id, travel_date);
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
