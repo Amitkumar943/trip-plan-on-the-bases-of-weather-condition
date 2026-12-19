@@ -18,6 +18,10 @@ import {
   renderWeatherCharts,
 } from "./charts.js";
 import {
+  createMapController,
+  getMapLocationId,
+} from "./map.js";
+import {
   deleteTravelPlan,
   getTravelPlan,
   initializeDatabase,
@@ -51,6 +55,15 @@ const weatherDashboard = document.querySelector("#weatherDashboard");
 const chartSourceSelect = document.querySelector("#chartSource");
 const chartStatus = document.querySelector("#chartStatus");
 const weatherCharts = document.querySelector("#weatherCharts");
+const mapCityScope = document.querySelector("#mapCityScope");
+const mapCategoryFilter = document.querySelector("#mapCategoryFilter");
+const mapStatus = document.querySelector("#mapStatus");
+const mapElement = document.querySelector("#weatherMap");
+const mapSelectionStatus = document.querySelector("#mapSelectionStatus");
+const mapLocationsList = document.querySelector("#mapLocationsList");
+const previousMapLocationsButton = document.querySelector("#previousMapLocationsBtn");
+const nextMapLocationsButton = document.querySelector("#nextMapLocationsBtn");
+const mapLocationPageStatus = document.querySelector("#mapLocationPageStatus");
 const loadMoreWeatherButton = document.querySelector("#loadMoreWeatherBtn");
 const retryWeatherButton = document.querySelector("#retryWeatherBtn");
 const addCityToPlanButton = document.querySelector("#addCityToPlanBtn");
@@ -99,6 +112,7 @@ let discoveredPlaces = [];
 let placeRequestId = 0;
 let activePlaceController = null;
 let visiblePlaceCount = 12;
+let activePlaceCategoryFilter = "";
 let customSearchRequestId = 0;
 let activeCustomSearchController = null;
 let isSearchingCustomPlaces = false;
@@ -118,6 +132,7 @@ const PLACE_CATEGORIES = [
   "Other named place",
 ];
 const PLACES_PER_PAGE = 12;
+let mapController;
 
 document.querySelectorAll("[data-place-search-radius]").forEach((element) => {
   element.textContent = String(PLACE_SEARCH_RADIUS_KM);
@@ -307,12 +322,13 @@ function updateChartSourceOptions(plans) {
 
 function getLiveChartLocations() {
   const cities = new Map(selectedTripCities);
+  const selectedCityKey = selectedCity ? getCitySelectionKey(selectedCity) : null;
   if (selectedCity) {
-    cities.set(getCitySelectionKey(selectedCity), selectedCity);
+    cities.set(selectedCityKey, selectedCity);
   }
   const locations = [];
   cities.forEach((city, key) => {
-    const cityLocations = key === getCitySelectionKey(selectedCity)
+    const cityLocations = key === selectedCityKey
       ? weatherResults
       : weatherResultsByCity.get(key) || [];
     cityLocations.forEach((location) => {
@@ -350,6 +366,161 @@ function renderCharts() {
     dates: selectedTravelDates,
     sourceLabel: "Current live weather from Open-Meteo",
   });
+}
+
+function getMapGroups() {
+  const cities = new Map(selectedTripCities);
+  if (selectedCity) {
+    cities.set(getCitySelectionKey(selectedCity), selectedCity);
+  }
+  return [...cities.entries()].map(([key, city]) => {
+    const isActiveCity = selectedCity
+      && key === getCitySelectionKey(selectedCity);
+    const cachedPlaces = discoveredPlacesByCity.get(key) || [];
+    const places = isActiveCity && discoveredPlaces.length
+      ? discoveredPlaces
+      : cachedPlaces;
+    const customPlaces = isActiveCity
+      ? selectedCustomPlaces
+      : customPlacesByCity.get(key) || new Map();
+    const weather = isActiveCity
+      ? weatherResults
+      : weatherResultsByCity.get(key) || [];
+    return {
+      key,
+      city: {
+        ...city,
+        cityKey: key,
+        weatherId: `city:${key}`,
+      },
+      places: places.map((place) => ({
+        ...place,
+        kind: "place",
+        id: `place:${getPlaceKey(place)}`,
+        weatherId: `place:${getPlaceKey(place)}`,
+      })),
+      customPlaces: [...customPlaces.entries()].map(([placeKey, place]) => ({
+        ...place,
+        kind: "custom",
+        id: `custom:${placeKey}`,
+        weatherId: `custom:${placeKey}`,
+      })),
+      weather,
+    };
+  });
+}
+
+function updateMapControlOptions(groups) {
+  const previousScope = mapCityScope.value;
+  mapCityScope.replaceChildren();
+  const scopeOptions = [];
+  const activeCityKey = selectedCity ? getCitySelectionKey(selectedCity) : "";
+  if (selectedCity) {
+    scopeOptions.push({
+      value: "selected",
+      label: `Selected city · ${selectedCity.name}`,
+    });
+  }
+  if (groups.length > 1) {
+    scopeOptions.push({ value: "all", label: "All cities in this trip" });
+  }
+  groups.forEach((group) => {
+    if (
+      group.key !== "selected"
+      && group.key !== "all"
+      && group.key !== activeCityKey
+    ) {
+      scopeOptions.push({
+        value: group.key,
+        label: `${group.city.name}${group.city.country ? ` · ${group.city.country}` : ""}`,
+      });
+    }
+  });
+  scopeOptions.forEach(({ value, label }) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    mapCityScope.append(option);
+  });
+  const hasScope = scopeOptions.some(({ value }) => value === previousScope);
+  mapCityScope.value = hasScope
+    ? previousScope
+    : selectedCity
+      ? "selected"
+      : scopeOptions[0]?.value || "";
+
+  const previousCategory = mapCategoryFilter.value;
+  const categories = [...new Set(groups.flatMap((group) => [
+    ...(group.places || []).map((place) => place.category),
+    ...(group.customPlaces || []).map((place) => place.category),
+  ]).filter((category) => typeof category === "string" && category.trim()))].sort();
+  mapCategoryFilter.replaceChildren();
+  const allOption = document.createElement("option");
+  allOption.value = "";
+  allOption.textContent = "All categories";
+  mapCategoryFilter.append(allOption);
+  categories.forEach((category) => {
+    const option = document.createElement("option");
+    option.value = category;
+    option.textContent = category;
+    mapCategoryFilter.append(option);
+  });
+  mapCategoryFilter.value = categories.includes(previousCategory) ? previousCategory : "";
+  activePlaceCategoryFilter = mapCategoryFilter.value;
+}
+
+function refreshInteractiveMap() {
+  if (!mapController) {
+    return;
+  }
+  const groups = getMapGroups();
+  const previousCategory = activePlaceCategoryFilter;
+  updateMapControlOptions(groups);
+  if (previousCategory !== activePlaceCategoryFilter) {
+    renderDiscoveredPlaces();
+    return;
+  }
+  const selectedScope = mapCityScope.value;
+  const cityKey = selectedScope === "selected"
+    ? selectedCity
+      ? getCitySelectionKey(selectedCity)
+      : "all"
+    : selectedScope || "all";
+  mapController.update(groups, {
+    cityKey,
+    category: mapCategoryFilter.value,
+  });
+}
+
+function selectMapLocation(location) {
+  document.querySelectorAll(".map-linked-card").forEach((card) => {
+    const selected = card.dataset.mapLocationId === location.mapId;
+    card.classList.toggle("map-highlighted", selected);
+  });
+  const weather = location.weather.filter((forecast) => forecast.status === "success");
+  const weatherSummary = weather.length
+    ? ` Weather for ${weather.map((forecast) => {
+      const temperature = Number.isFinite(forecast.temperatureMax)
+        ? `${forecast.temperatureMax.toFixed(1)}°C max`
+        : "temperature not available";
+      return `${forecast.date}: ${forecast.condition || "condition not available"}, ${temperature}`;
+    }).join("; ")}.`
+    : " Weather is not available for the selected dates.";
+  mapSelectionStatus.textContent = `${location.name} selected.${weatherSummary}`;
+}
+
+function navigateToMapLocation(location) {
+  const linkedCard = [...document.querySelectorAll(".map-linked-card")]
+    .find((card) => card.dataset.mapLocationId === location.mapId);
+  if (linkedCard) {
+    linkedCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    linkedCard.querySelector(".place-map-focus")?.focus({ preventScroll: true });
+    return;
+  }
+  const mapCard = [...mapLocationsList.querySelectorAll(".map-location-card")]
+    .find((card) => card.dataset.mapLocationId === location.mapId);
+  mapCard?.scrollIntoView({ behavior: "smooth", block: "center" });
+  mapCard?.focus({ preventScroll: true });
 }
 
 function getPlanCities() {
@@ -669,6 +840,7 @@ async function loadSavedTravelPlan(id) {
       renderSelectedCustomPlaces();
       void discoverCityPlaces(firstCity);
       void loadWeatherForCurrentTrip();
+      refreshInteractiveMap();
     }
     announceDateMessage("Saved plan loaded. Live forecasts are being refreshed separately from its saved snapshots.", "success");
   } catch (error) {
@@ -703,7 +875,7 @@ function appendPlaceMetadata(card, label, value) {
   card.append(line);
 }
 
-function createPlaceCard(place) {
+function createPlaceCard(place, { kind = "place", mapLinked = true } = {}) {
   const card = document.createElement("article");
   const heading = document.createElement("div");
   const name = document.createElement("h4");
@@ -713,6 +885,10 @@ function createPlaceCard(place) {
   heading.className = "place-card-heading";
   name.className = "place-card-name";
   name.textContent = place.name;
+  if (mapLinked) {
+    card.classList.add("map-linked-card");
+    card.dataset.mapLocationId = getMapLocationId({ ...place, kind });
+  }
   category.className = "place-category-label";
   category.textContent = place.category;
   heading.append(name, category);
@@ -736,6 +912,16 @@ function createPlaceCard(place) {
     link.rel = "noopener noreferrer";
     link.textContent = "View on OpenStreetMap";
     card.append(link);
+  }
+
+  if (mapLinked) {
+    const mapButton = document.createElement("button");
+    mapButton.className = "secondary-button place-map-focus";
+    mapButton.type = "button";
+    mapButton.dataset.mapLocationId = card.dataset.mapLocationId;
+    mapButton.textContent = "Show on map";
+    mapButton.setAttribute("aria-label", `Show ${place.name} on the map`);
+    card.append(mapButton);
   }
 
   return card;
@@ -881,7 +1067,10 @@ function renderWeatherDashboard() {
 
 function renderDiscoveredPlaces() {
   placesContainer.replaceChildren();
-  const visiblePlaces = discoveredPlaces.slice(0, visiblePlaceCount);
+  const filteredPlaces = activePlaceCategoryFilter
+    ? discoveredPlaces.filter((place) => place.category === activePlaceCategoryFilter)
+    : discoveredPlaces;
+  const visiblePlaces = filteredPlaces.slice(0, visiblePlaceCount);
   const groups = new Map();
   visiblePlaces.forEach((place) => {
     if (!groups.has(place.category)) {
@@ -914,7 +1103,8 @@ function renderDiscoveredPlaces() {
     placesContainer.append(section);
   });
 
-  loadMorePlacesButton.hidden = visiblePlaceCount >= discoveredPlaces.length;
+  loadMorePlacesButton.hidden = visiblePlaceCount >= filteredPlaces.length;
+  refreshInteractiveMap();
 }
 
 async function discoverCityPlaces(city) {
@@ -1114,6 +1304,7 @@ async function loadWeatherBatch(locations, { force = false, append = false } = {
     }
     weatherResultsByCity.set(cityKey, [...weatherResults]);
     renderWeatherDashboard();
+    refreshInteractiveMap();
     renderCharts();
     const errorCount = updateWeatherStatusFromResults();
     announceDateMessage(
@@ -1194,7 +1385,7 @@ function renderCustomPlaceResults() {
     const alreadyAdded = isPlaceAlreadyInPlan(place);
 
     row.className = "custom-place-result";
-    row.append(createPlaceCard(place));
+    row.append(createPlaceCard(place, { kind: "custom", mapLinked: false }));
     addButton.className = "secondary-button custom-place-add";
     addButton.type = "button";
     addButton.dataset.placeIndex = String(index);
@@ -1216,7 +1407,7 @@ function renderSelectedCustomPlaces() {
     const removeButton = document.createElement("button");
 
     row.className = "custom-place-result";
-    row.append(createPlaceCard(place));
+    row.append(createPlaceCard(place, { kind: "custom" }));
     removeButton.className = "secondary-button remove-custom-place";
     removeButton.type = "button";
     removeButton.dataset.placeKey = key;
@@ -1227,6 +1418,7 @@ function renderSelectedCustomPlaces() {
   });
   customPlacesSection.hidden = selectedCustomPlaces.size === 0;
   renderCustomPlaceResults();
+  refreshInteractiveMap();
 }
 
 async function runCustomPlaceSearch(query) {
@@ -1404,12 +1596,16 @@ async function selectCity(city) {
     weatherResultsByCity.set(previousCityKey, [...weatherResults]);
   }
 
+  if (mapCityScope.value !== "all") {
+    mapCityScope.value = "selected";
+  }
   activePlaceController?.abort();
   activeWeatherController?.abort();
   weatherRequestId += 1;
   activeWeatherController = null;
   weatherResults = [];
   weatherDashboard.replaceChildren();
+  refreshInteractiveMap();
   renderCharts();
   visibleWeatherLocationCount = 12;
   loadMoreWeatherButton.hidden = true;
@@ -1430,6 +1626,7 @@ async function selectCity(city) {
   updateCustomPlaceControls();
   renderSelectedCustomPlaces();
   void discoverCityPlaces(city);
+  refreshInteractiveMap();
   if (selectedTravelDates.length > 0) {
     setWeatherStatus(`Preparing weather for ${city.name} and its discovered places…`, "loading");
     void loadWeatherForCurrentTrip();
@@ -1457,6 +1654,7 @@ function invalidateWeatherForDateEdit() {
   activeWeatherController = null;
   weatherResults = [];
   weatherDashboard.replaceChildren();
+  refreshInteractiveMap();
   renderCharts();
   loadMoreWeatherButton.hidden = true;
   retryWeatherButton.hidden = true;
@@ -1560,6 +1758,7 @@ addCityToPlanButton.addEventListener("click", () => {
   customPlacesByCity.set(key, selectedCustomPlaces);
   weatherResultsByCity.set(key, [...weatherResults]);
   renderTripPlanCities();
+  refreshInteractiveMap();
   setPlanStatus(`${city.name} added. You can select and add more cities before saving.`, "success");
 });
 
@@ -1571,6 +1770,7 @@ tripPlanCities.addEventListener("click", (event) => {
   const city = selectedTripCities.get(removeButton.dataset.cityKey);
   selectedTripCities.delete(removeButton.dataset.cityKey);
   renderTripPlanCities();
+  refreshInteractiveMap();
   setPlanStatus(`${city?.name || "City"} removed from this trip.`, "success");
 });
 
@@ -1756,6 +1956,32 @@ loadMoreWeatherButton.addEventListener("click", () => {
 
 chartSourceSelect.addEventListener("change", renderCharts);
 
+function focusMapLocation(locationId) {
+  if (mapController.focus(locationId)) {
+    return;
+  }
+  mapCityScope.value = "selected";
+  refreshInteractiveMap();
+  mapController.focus(locationId);
+}
+
+mapCityScope.addEventListener("change", refreshInteractiveMap);
+mapCategoryFilter.addEventListener("change", () => {
+  activePlaceCategoryFilter = mapCategoryFilter.value;
+  visiblePlaceCount = PLACES_PER_PAGE;
+  renderDiscoveredPlaces();
+});
+
+function handlePlaceMapFocus(event) {
+  const button = event.target.closest(".place-map-focus");
+  if (button) {
+    focusMapLocation(button.dataset.mapLocationId);
+  }
+}
+
+placesContainer.addEventListener("click", handlePlaceMapFocus);
+customPlacesList.addEventListener("click", handlePlaceMapFocus);
+
 retryWeatherButton.addEventListener("click", () => {
   void loadWeatherForCurrentTrip({ force: true });
 });
@@ -1825,4 +2051,15 @@ updateCitySearchButton();
 updateCustomPlaceControls();
 renderTripPlanCities();
 setCityResultsMessage("Enter a city name to search.");
+mapController = createMapController({
+  mapElement,
+  statusElement: mapStatus,
+  locationsElement: mapLocationsList,
+  previousPageButton: previousMapLocationsButton,
+  nextPageButton: nextMapLocationsButton,
+  pageStatusElement: mapLocationPageStatus,
+  onMarkerSelect: selectMapLocation,
+  onNavigate: navigateToMapLocation,
+});
+refreshInteractiveMap();
 void initializePlanStorage();

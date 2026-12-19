@@ -10,8 +10,13 @@
     >
     <title>Weatherbound — City-first weather planner</title>
     <link rel="stylesheet" href="style.css">
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+    >
     <script src="https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/sql-wasm.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
     <script type="module" src="js/app.js"></script>
   </head>
   <body>
@@ -241,6 +246,53 @@
             Select travel dates and load weather to see charts.
           </div>
           <div id="weatherCharts" class="weather-charts"></div>
+        </section>
+
+        <section class="panel dashboard-panel map-panel" aria-labelledby="mapTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">INTERACTIVE OPENSTREETMAP</p>
+              <h2 id="mapTitle">Places on the map</h2>
+            </div>
+            <span class="panel-icon map-icon" aria-hidden="true">⌖</span>
+          </div>
+          <p class="map-disclaimer">
+            Markers use coordinates supplied by city geocoding and OpenStreetMap place data.
+            City markers are blue, discovered places are purple, and custom locations are green.
+          </p>
+          <div class="map-controls">
+            <div>
+              <label for="mapCityScope">Map view</label>
+              <select id="mapCityScope"></select>
+            </div>
+            <div>
+              <label for="mapCategoryFilter">Place category</label>
+              <select id="mapCategoryFilter">
+                <option value="">All categories</option>
+              </select>
+            </div>
+          </div>
+          <div id="mapStatus" class="status-box" role="status" aria-live="polite">
+            Select a city to display its map.
+          </div>
+          <div id="weatherMap" class="weather-map" role="application" aria-label="Interactive city and place map"></div>
+          <p class="map-attribution">
+            Map tiles and place data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>.
+            Tiles are served under the OpenStreetMap tile usage policy.
+          </p>
+          <p id="mapSelectionStatus" class="form-message map-selection-status" role="status" aria-live="polite">
+            Select a marker or location card to see details and available weather.
+          </p>
+          <div id="mapLocationsList" class="map-location-list" aria-label="Locations shown on the map"></div>
+          <nav class="map-location-pagination" aria-label="Map location list pagination">
+            <button id="previousMapLocationsBtn" class="secondary-button" type="button" hidden>
+              Previous locations
+            </button>
+            <p id="mapLocationPageStatus" class="map-location-page-status" aria-live="polite"></p>
+            <button id="nextMapLocationsBtn" class="secondary-button" type="button" hidden>
+              Next locations
+            </button>
+          </nav>
         </section>
 
         <section class="panel places-panel" aria-labelledby="famousPlacesTitle">

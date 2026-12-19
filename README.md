@@ -4,8 +4,7 @@ A city-first, multi-date weather planner. The current implementation includes
 the responsive planning interface, real city geocoding with administrative
 details, automatic OpenStreetMap place discovery, and real multi-date weather
 for the selected city and loaded places, plus local saved multi-city travel
-plans and responsive weather comparison charts. Interactive maps remain
-planned for a later phase.
+plans, responsive weather comparison charts, and an interactive Leaflet map.
 
 ## City search and administrative details
 
@@ -97,6 +96,35 @@ follow the [Nominatim usage policy](https://operations.osmfoundation.org/policie
   selected trip cities whose weather has already been loaded, plus loaded
   places and custom locations for the active city.
 
+## Interactive map
+
+- The Leaflet map uses the selected city's geocoding coordinates, discovered
+  OpenStreetMap places, selected custom locations, and saved plan coordinates.
+  The map view selector switches between the active city, another trip city,
+  or all cities in the current plan; categories can be filtered without
+  removing the city-centre marker.
+- City markers, discovered-place markers, and custom-location markers use
+  different colors. Coordinates are range-checked and duplicate OSM IDs and
+  duplicate place coordinates are removed before marker creation. Missing or
+  invalid coordinates are omitted with a status message; no fallback
+  locations are invented.
+- Marker popups show available category, address, coordinates, distance, and
+  real retrieved weather. The map's location cards and the existing discovery
+  and custom-location cards can focus the matching marker; marker selection
+  highlights the matching card. Saved plans use their stored coordinates and
+  weather snapshots; no database schema change was needed.
+- The map location-card list is paginated in groups of 50 for large city result
+  sets. Selecting a marker automatically opens the page containing its card.
+- Tiles are loaded on demand from the standard OpenStreetMap tile service
+  (`tile.openstreetmap.org`), with visible © OpenStreetMap contributor
+  attribution in Leaflet. The app does not prefetch or bulk-download tiles.
+  Users and deployments must follow the
+  [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/);
+  the public tile service is best-effort and may limit excessive traffic.
+- Map sizing follows its responsive container and observes container size
+  changes. Tile failures and Leaflet-loading failures are reported while the
+  location list remains backed only by actual planner data.
+
 ## Place discovery
 
 - Selecting a city triggers an OpenStreetMap Overpass query using the actual
@@ -160,8 +188,8 @@ Open [http://localhost:8000](http://localhost:8000) in a browser. Use `Ctrl+C`
 in PowerShell to stop the server. Serving over HTTP is needed for JavaScript
 ES modules; opening `index.html` directly as a file may block module loading.
 
-Run the focused weather and chart-model tests with Node.js 20 or newer:
+Run the focused weather, chart, and map tests with Node.js 20 or newer:
 
 ```powershell
-node --experimental-default-type=module --test .\tests\weather-tests.js .\tests\charts-tests.js
+node --experimental-default-type=module --test .\tests\weather-tests.js .\tests\charts-tests.js .\tests\map-tests.js
 ```
